@@ -23,4 +23,8 @@ speed.bin
 # 截图与临时文件
 *.bmp
 shot*.png
+s*.png
 *.log
+
+# 编辑器 / 助手工具的本地数据
+.workbuddy/

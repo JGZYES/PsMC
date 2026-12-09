@@ -598,7 +598,7 @@ static std::string MapVars(const std::string& s, const std::map<std::string, std
     return out;
 }
 
-static std::string OfflineUuid(const std::string& name) {
+std::string OfflineUuidOf(const std::string& name) {
     std::string h = Md5Hex("OfflinePlayer:" + name);
     // 版本 3、变体 RFC4122
     h[12] = '3';
@@ -658,7 +658,7 @@ bool LaunchGame(const std::string& id, const std::wstring& gameDir, const McAcco
         vars["assets_root"] = ToUtf8(AssetsDir(gameDir));
         vars["assets_index_name"] = indexId;
         vars["auth_player_name"] = account.name;
-        vars["auth_uuid"] = account.uuid.empty() ? OfflineUuid(account.name) : account.uuid;
+        vars["auth_uuid"] = account.uuid.empty() ? OfflineUuidOf(account.name) : account.uuid;
         vars["auth_access_token"] = account.accessToken.empty() ? "0" : account.accessToken;
         vars["auth_session"] = account.accessToken.empty() ? "0" : ("token:" + account.accessToken);
         vars["clientid"] = "PsMC";

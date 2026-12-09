@@ -87,6 +87,10 @@ public:
     bool IsFocused(const char* id) const { return focusId_ == id; }
     void ClearFocus();
     void CancelPress();
+    // 本帧是否按下了回车（读取后自动清除）
+    bool ConsumeEnter();
+    // 屏蔽交互（弹层打开时，底层控件不再响应点击）
+    void BlockInput(bool b) { inputBlocked_ = b; }
 
     // ---- 基础绘制 ----
     void FillRect(const Rect& r, const D2D1_COLOR_F& c);
@@ -165,6 +169,8 @@ private:
     int wheelDelta_ = 0;
     bool wantHand_ = false;
     bool pressActive_ = false;
+    bool enter_ = false;
+    bool inputBlocked_ = false;
     std::string pressedId_;
     std::string focusId_;
     std::wstring* focusBuf_ = nullptr;

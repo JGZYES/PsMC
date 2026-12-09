@@ -27,6 +27,9 @@ struct Settings {
 };
 
 std::vector<VersionInfo> FetchVersionList(bool useMirror, std::wstring& err);
+
+// 离线账户 UUID：md5("OfflinePlayer:<名字>")，按 RFC4122 置版本 3 与变体位
+std::string OfflineUuidOf(const std::string& name);
 std::wstring VersionJsonPath(const std::wstring& gameDir, const std::string& id);
 bool IsInstalled(const std::wstring& gameDir, const std::string& id);
 std::vector<std::string> ListInstalled(const std::wstring& gameDir);

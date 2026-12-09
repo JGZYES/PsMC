@@ -80,6 +80,12 @@ struct App {
     bool loginDismissed = false;
     std::wstring lastJobError;
 
+    // 离线登录
+    bool showOffline = false;      // 离线登录浮层
+    bool firstRun = false;         // 首次运行（没有配置文件）
+    std::wstring offNameEdit;      // 正在输入的名字
+    std::wstring offError;         // 校验错误
+
     // ---------- 生命周期 ----------
     bool Init(HWND h);
     void SaveCfg();
@@ -95,6 +101,9 @@ struct App {
     void DrawSettings(Rect content);
     void DrawWindowControls(float W);
     void DrawLoginOverlay(float W, float H);
+    void DrawOfflineOverlay(float W, float H);
+    void OpenOfflineLogin();
+    void ApplyOfflineLogin();
     void InstallAsync(const std::string& id);
     void LaunchAsync();
     void LoginAsync();
@@ -163,6 +172,7 @@ static std::wstring PickFolder(HWND owner) {
 // ---------------- 配置 ----------------
 void App::LoadCfg() {
     confPath = JoinPath(ExeDir(), L"config.ini");
+    firstRun = !FileExists(confPath);
     conf.Load(confPath);
 
     std::wstring defDir = JoinPath(ExeDir(), L".minecraft");
@@ -186,6 +196,9 @@ void App::LoadCfg() {
         account.name = cfg.player;
         account.userType = "legacy";
     }
+    // 离线账户的 UUID 由名字推导，保证每次一致
+    if (account.userType != "msa" && account.uuid.empty())
+        account.uuid = OfflineUuidOf(account.name);
 
     conf.Set("version", ToWide(cfg.version));
     MakeDirs(cfg.gameDir);
@@ -268,7 +281,14 @@ void App::LaunchAsync() {
     if (!IsInstalled(cfg.gameDir, ver)) { Toast(L"该版本尚未下载完成"); return; }
 
     McAccount acc = account;
-    if (acc.userType == "legacy" && acc.name.empty()) acc.name = cfg.player;
+    if (acc.userType == "msa") {
+        // 正版账户：启动前刷新令牌（见下）
+    } else {
+        if (acc.name.empty()) acc.name = cfg.player;
+        acc.uuid = OfflineUuidOf(acc.name);   // 离线 UUID 始终由名字推导
+        acc.accessToken.clear();
+        acc.userType = "legacy";
+    }
     std::wstring dir = cfg.gameDir;
     std::wstring javaPath = cfg.javaPath;
     int ram = cfg.ramMB;
@@ -342,6 +362,7 @@ bool App::Init(HWND h) {
     hwnd = h;
     UINT dpi = GetDpiForWindow(h);
     if (!ui.Init(h, dpi)) return false;
+    log.Add(FormatW(L"[界面] 缩放 %.2fx · 逻辑尺寸 %dx%d", ui.S(), (int)ui.W(), (int)ui.H()));
     LoadCfg();
     RefreshInstalled();
     {
@@ -351,6 +372,16 @@ bool App::Init(HWND h) {
             int n = _wtoi(cmd.c_str() + p + 7);
             if (n >= 0 && n <= 3) page = n;
         }
+        // 调试：直接弹出离线登录浮层
+        if (cmd.find(L"--offline") != std::wstring::npos) {
+            showOffline = true;
+            offNameEdit = ToWide(account.name);
+        }
+    }
+    // 首次运行：引导用户设置离线名字
+    if (firstRun) {
+        showOffline = true;
+        offNameEdit.clear();
     }
     log.Add(L"PsMC 启动器已就绪");
     LoadVersionsAsync();
@@ -447,7 +478,7 @@ void App::DrawSidebar(float W, float H) {
             Rect{av.r + 12.f, acc.t + 20.f, acc.r - 12.f, acc.t + 40.f}, an);
     TextStyle asub;
     asub.size = 10.5f;
-    asub.color = account.IsMs() ? kSuccess : kMuted;
+    asub.color = account.IsMs() ? kSuccess : kAccent;
     ui.Text(account.IsMs() ? L"微软正版" : L"离线账户", Rect{av.r + 12.f, acc.t + 38.f, acc.r - 12.f, acc.t + 54.f}, asub);
 
     Rect accBtn{acc.l + 14.f, acc.b - 46.f, acc.r - 14.f, acc.b - 14.f};
@@ -456,12 +487,12 @@ void App::DrawSidebar(float W, float H) {
             account = McAccount();
             account.userType = "legacy";
             account.name = cfg.player;
+            account.uuid = OfflineUuidOf(account.name);
             SaveCfg();
         }
     } else {
-        bool busy = loginJob.IsRunning();
-        if (ui.Button("loginbtn", accBtn, busy ? L"等待授权…" : L"微软正版登录", 1, !busy, L"\uE77B")) {
-            LoginAsync();
+        if (ui.Button("loginbtn", accBtn, L"切换离线账户", 1, true, L"\uE77B")) {
+            OpenOfflineLogin();
         }
     }
 }
@@ -505,6 +536,105 @@ static void CopyTextToClipboard(const std::wstring& t) {
         SetClipboardData(CF_UNICODETEXT, mem);
     }
     CloseClipboard();
+}
+
+// ---------------- 离线登录 ----------------
+// 离线名字校验：1–16 个字符，允许中文，不允许空白/控制字符
+static bool ValidOfflineName(const std::wstring& raw, std::wstring& out, std::wstring& err) {
+    out = TrimW(raw);
+    if (out.empty()) { err = L"请输入游戏内名字"; return false; }
+    if (out.size() > 16) { err = L"名字最多 16 个字符"; return false; }
+    for (wchar_t c : out) {
+        if (c <= 0x20 || c == 0x7F) { err = L"名字不能包含空格或控制字符"; return false; }
+        if (c >= 0xD800 && c <= 0xDFFF) { err = L"名字含无法识别的字符"; return false; }
+    }
+    err.clear();
+    return true;
+}
+
+void App::OpenOfflineLogin() {
+    offNameEdit = account.IsMs() ? ToWide(cfg.player) : ToWide(account.name);
+    offError.clear();
+    showOffline = true;
+    ui.ClearFocus();
+}
+
+void App::ApplyOfflineLogin() {
+    std::wstring name, err;
+    if (!ValidOfflineName(offNameEdit, name, err)) {
+        offError = err;
+        return;
+    }
+    std::string u8 = ToUtf8(name);
+    account = McAccount();
+    account.name = u8;
+    account.userType = "legacy";
+    account.uuid = OfflineUuidOf(u8);
+    cfg.player = u8;
+    SaveCfg();
+    log.Add(FormatW(L"[账户] 离线账户已切换为「%s」，UUID %s", name.c_str(), ToWide(account.uuid).c_str()));
+    Toast(FormatW(L"离线账户：%s", name.c_str()));
+    offError.clear();
+    showOffline = false;
+    ui.ClearFocus();
+}
+
+void App::DrawOfflineOverlay(float W, float H) {
+    // 背景遮罩
+    ui.FillRect(Rect{0.f, 0.f, W, H}, ColF(0.02f, 0.03f, 0.05f, 0.62f));
+
+    float cw = 480.f, ch = 276.f;
+    float cl = (W - cw) / 2.f, ct = (H - ch) / 2.f - 24.f;
+    Rect card{cl, ct, cl + cw, ct + ch};
+    ui.SoftShadow(card, 22.f, 0.45f);
+    ui.Glass(card, 22.f, 0.08f, false, false);
+
+    // 图标 + 标题
+    Rect ic{card.l + 28.f, card.t + 26.f, card.l + 28.f + 42.f, card.t + 26.f + 42.f};
+    ui.FillRRect(ic, 12.f, Alpha(kAccent, 0.18f));
+    ui.StrokeRRect(ic, 12.f, Alpha(kAccent, 0.28f), 1.f);
+    ui.Icon(L"\uE77B", ic, 17.f, kAccent, 1);
+
+    TextStyle hd;
+    hd.size = 18.f;
+    hd.weight = 600;
+    hd.color = kTitle;
+    ui.Text(L"离线登录", Rect{ic.r + 14.f, ic.t, card.r - 28.f, ic.t + 26.f}, hd);
+
+    TextStyle sg;
+    sg.size = 11.5f;
+    sg.color = kMuted;
+    ui.Text(L"仅本地存档，不需要微软账号，也不联网校验",
+            Rect{ic.r + 14.f, ic.t + 22.f, card.r - 28.f, ic.t + 42.f}, sg);
+
+    // 输入区
+    float fx = card.l + 28.f, fw = card.W() - 56.f;
+    TextStyle lb;
+    lb.size = 11.f;
+    lb.color = kDim;
+    ui.Text(L"游戏名字", Rect{fx, card.t + 88.f, card.r - 28.f, card.t + 106.f}, lb);
+
+    Rect field{fx, card.t + 110.f, fx + fw, card.t + 152.f};
+    ui.TextField("offname", field, offNameEdit, L"例如 Steve");
+
+    TextStyle hint;
+    hint.size = 10.5f;
+    hint.color = offError.empty() ? kMuted : kDanger;
+    std::wstring hintText = offError.empty() ? L"1–16 个字符，可用中文；名字决定游戏 UUID" : offError;
+    ui.Text(ui.Ellipsize(hintText, fw, 10.5f, 400), Rect{fx, card.t + 158.f, fx + fw, card.t + 176.f}, hint);
+
+    // 按钮
+    float bh2 = 40.f, by2 = card.b - 26.f;
+    Rect okBtn{card.r - 28.f - 176.f, by2 - bh2, card.r - 28.f, by2};
+    Rect cancelBtn{okBtn.l - 10.f - 104.f, by2 - bh2, okBtn.l - 10.f, by2};
+    if (ui.Button("off_cancel", cancelBtn, L"取消", 1)) {
+        showOffline = false;
+        offError.clear();
+        ui.ClearFocus();
+    }
+    if (ui.Button("off_ok", okBtn, L"进入游戏", 0, true, L"\uE768")) ApplyOfflineLogin();
+
+    if (ui.ConsumeEnter()) ApplyOfflineLogin();
 }
 
 void App::DrawLoginOverlay(float W, float H) {
@@ -687,7 +817,7 @@ void App::DrawHome(Rect content) {
         else {
             std::wstring uname = ToWide(account.name);
             hintText = FormatW(L"账户 %s  ·  内存 %d MB  ·  %s", uname.c_str(), cfg.ramMB,
-                               account.IsMs() ? L"微软正版" : L"离线");
+                               account.IsMs() ? L"微软正版" : L"离线模式");
         }
         ui.Text(hintText, Rect{hero.l + 34.f, infoY, hero.r - 34.f, infoY + 20.f}, hint);
     }
@@ -1063,16 +1193,19 @@ void App::DrawSettings(Rect content) {
     ui.Text(account.IsMs() ? L"微软正版账户（Xbox Live 已验证）" : L"离线账户，仅本地游戏",
             Rect{av.r + 16.f, acc.t + 78.f, acc.r - 20.f, acc.t + 98.f}, tg);
 
-    Rect lbtn{acc.l + 22.f, acc.b - 50.f, acc.l + 22.f + 138.f, acc.b - 16.f};
+    Rect lbtn{acc.l + 22.f, acc.b - 50.f, acc.l + 22.f + 148.f, acc.b - 16.f};
     if (account.IsMs()) {
         if (ui.Button("logout2", lbtn, L"退出登录", 1)) {
             account = McAccount();
             account.userType = "legacy";
             account.name = cfg.player;
+            account.uuid = OfflineUuidOf(account.name);
             SaveCfg();
         }
     } else {
-        if (ui.Button("login2", lbtn, L"微软登录", 0, !loginJob.IsRunning(), L"\uE77B")) LoginAsync();
+        if (ui.Button("login3", lbtn, L"离线登录", 0, true, L"\uE77B")) OpenOfflineLogin();
+        Rect mbtn{lbtn.r + 10.f, acc.b - 50.f, lbtn.r + 10.f + 156.f, acc.b - 16.f};
+        ui.Button("mslogin", mbtn, L"微软登录 · 审核中", 1, false, L"\uEBBB");
     }
 
     // 目录 / Java
@@ -1178,16 +1311,12 @@ void App::DrawSettings(Rect content) {
         TextStyle oh;
         oh.size = 11.f;
         oh.color = kMuted;
-        ui.Text(L"离线账户名", Rect{jv.r + 22.f, adv.t + 40.f, adv.r - 22.f, adv.t + 58.f}, oh);
-        Rect off2{jv.r + 22.f, adv.t + 60.f, adv.r - 22.f, adv.t + 96.f};
-        static std::wstring nameEdit;
-        if (!ui.IsFocused("offname")) nameEdit = ToWide(cfg.player);
-        ui.TextField("offname", off2, nameEdit, L"Player");
-        if (nameEdit != ToWide(cfg.player)) {
-            cfg.player = ToUtf8(nameEdit);
-            if (!account.IsMs()) account.name = cfg.player;
-            SaveCfg();
-        }
+        ui.Text(L"账户切换", Rect{jv.r + 22.f, adv.t + 40.f, adv.r - 22.f, adv.t + 58.f}, oh);
+        TextStyle oc;
+        oc.size = 11.5f;
+        oc.color = kDim;
+        ui.Text(ui.Ellipsize(L"左下角账户卡里可切换离线名字", adv.r - 22.f - (jv.r + 22.f), 11.5f, 400),
+                Rect{jv.r + 22.f, adv.t + 62.f, adv.r - 22.f, adv.t + 82.f}, oc);
     }
 }
 
@@ -1199,6 +1328,9 @@ void App::Render() {
 
     // 顶部标题（按页面）
     Rect content{pad + 232.f + 20.f, pad, W - pad, H - pad};
+
+    // 离线登录浮层打开时，先屏蔽底层交互
+    ui.BlockInput(showOffline);
 
     DrawSidebar(W, H);
 
@@ -1222,6 +1354,9 @@ void App::Render() {
         case PAGE_MODS: DrawMods(content); break;
         case PAGE_SETTINGS: DrawSettings(content); break;
     }
+
+    ui.BlockInput(false);
+    if (showOffline) DrawOfflineOverlay(W, H);
 
     DrawLoginOverlay(W, H);
     DrawWindowControls(W);
@@ -1349,7 +1484,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
             return 0;
         }
         case WM_CAPTURECHANGED: {
-            a.ui.CancelPress();
+            // 捕获丢失（含我们自己 ReleaseCapture）按“松开”处理。
+            // 注意：不能在这里清 pressActive_，否则同一帧内“按下 -> 松开”的正常点击会被吞掉。
+            a.ui.OnMouseUp();
             return 0;
         }
         case WM_MOUSELEAVE:

@@ -207,6 +207,7 @@ void Ui::End() {
     pressedThisFrame_ = false;
     releasedThisFrame_ = false;
     wheelDelta_ = 0;
+    enter_ = false;
 }
 
 void Ui::DrawBackground() {
@@ -234,9 +235,16 @@ void Ui::OnChar(wchar_t c) {
     }
 }
 void Ui::OnKeyDown(int vk) {
+    if (vk == VK_RETURN) { enter_ = true; return; }
     if (!focusBuf_) return;
     if (vk == VK_BACK && !focusBuf_->empty()) focusBuf_->pop_back();
     if (vk == VK_ESCAPE) ClearFocus();
+}
+
+bool Ui::ConsumeEnter() {
+    bool v = enter_;
+    enter_ = false;
+    return v;
 }
 void Ui::ClearFocus() {
     focusId_.clear();
@@ -468,6 +476,11 @@ float Ui::Anim(const char* id, float target, float speed) {
 }
 
 bool Ui::Interactive(const char* id, const Rect& r, bool enabled) {
+    if (inputBlocked_) {
+        // 弹层打开：底层控件只保留悬停样式，不接收按下/点击
+        if (r.Hit(mx_, my_)) wantHand_ = true;
+        return false;
+    }
     bool hot = enabled && r.Hit(mx_, my_);
     if (hot) {
         wantHand_ = true;
@@ -575,7 +588,7 @@ bool Ui::TextField(const char* id, const Rect& r, std::wstring& text, const std:
     float h = Anim(id, hot ? 1.f : 0.f, 14.f);
     if (hot) {
         wantHand_ = true;
-        if (pressedThisFrame_) {
+        if (pressedThisFrame_ && !inputBlocked_) {
             pressedId_ = id;
             focusId_ = id;
             focusBuf_ = &text;
