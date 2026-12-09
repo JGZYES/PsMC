@@ -1,7 +1,7 @@
 # PsMC — 纯 C++ Minecraft 启动器
 
 一个只有源文件、没有第三方库依赖的 Windows Minecraft 启动器：**Win32 + Direct3D 11 + Direct2D + DirectWrite + WinHTTP**，
-界面为深色纯色底 +「液态玻璃」质感卡片，功能覆盖 **下载游戏 / 下载 MOD / 启动游戏 / 微软正版登录**。
+界面为深色纯色底 +「液态玻璃」质感卡片，功能覆盖 **下载游戏 / 下载 MOD / 启动游戏 / 离线登录**。
 
 > 全部代码为 C++17，编译产物是单个 `PsMC.exe`（静态链接 CRT，无运行时依赖，无需 .NET / Electron / Qt）。
 
@@ -11,11 +11,11 @@
 
 | 模块 | 说明 |
 | --- | --- |
+| 离线登录 | 输入游戏内名字即可开始，按 `OfflinePlayer:<名字>` 计算 MD5 生成 UUID，全程不联网 |
 | 启动游戏 | 读取版本 JSON（支持 `inheritsFrom` 继承）、拼装 JVM 参数与游戏参数、捕获游戏日志到界面 |
 | 下载游戏 | 从 Mojang 清单拉取版本 → 下载 client.jar、libraries、natives、asset index、全部资源对象（多线程） |
 | 下载 MOD | 接入 Modrinth 搜索（按游戏版本 + Fabric/Forge/NeoForge 过滤），下载后写入 `mods/` |
-| 正版登录 | 微软 OAuth 设备码流程 → Xbox Live → XSTS → Minecraft 服务，取得**显示名称**与 UUID |
-| 离线账户 | 按 `OfflinePlayer:<名字>` 计算 MD5 生成离线 UUID |
+| 正版登录 | 微软 OAuth 设备码流程 → Xbox Live → XSTS → Minecraft 服务，取得**显示名称**与 UUID（代码就绪，入口暂时置灰，见下） |
 | 设置 | 游戏目录、Java 路径（自动探测）、内存分配、额外 JVM 参数、下载源（官方 / BMCLAPI 镜像） |
 
 ## 界面
@@ -27,13 +27,15 @@
 
 ## 构建
 
+需要 **Visual Studio 2019 / 2022 / 2026**（MSVC，勾选「使用 C++ 的桌面开发」）+ Windows SDK，无其他依赖。
+
 **方式一（推荐，一键脚本）**
 
 ```bat
 build.bat
 ```
 
-脚本会自动定位 Visual Studio（2019/2022/2026 均可）与 Windows SDK，输出 `build\PsMC.exe`。
+脚本会自动定位 Visual Studio 与 Windows SDK，输出 `build\PsMC.exe`。
 
 **方式二（CMake）**
 
@@ -42,15 +44,19 @@ cmake -B build_cmake -G "Visual Studio 17 2022" -A x64
 cmake --build build_cmake --config Release
 ```
 
+**方式三（手动 cl）**、参数逐条说明、编译自测工具、常见报错排查 —— 见 **[docs/BUILD.md](docs/BUILD.md)**。
+
 ## 使用
 
 1. 双击 `build\PsMC.exe`
-2. 「设置」里确认 **游戏目录**（默认 `exe 所在目录\.minecraft`）与 **Java**（点“检测”自动找，找不到就手动填 `java.exe`）
-3. 「版本」页搜索并下载版本（国内建议用 BMCLAPI 镜像）
-4. 「启动」页点「启动游戏」
-5. 想用正版账号：左下角「微软正版登录」→ 浏览器里输入界面显示的代码
+2. 首次启动会弹出**离线登录**：输入游戏内名字（1–16 个字符，可用中文）→「进入游戏」
+   - 之后想换名字：左下角账户卡 →「切换离线账户」
+   - 离线 UUID 由名字推导，同一个名字永远对应同一个 UUID，存档不会错位
+3. 「设置」里确认 **游戏目录**（默认 `exe 所在目录\.minecraft`）与 **Java**（点“检测”自动找，找不到就手动填 `java.exe`）
+4. 「版本」页下载一个版本（国内建议用 BMCLAPI 镜像）
+5. 回到「启动」页点「启动游戏」
 
-配置文件 `config.ini` 与游戏目录同级（exe 目录），可直接编辑。
+配置文件 `config.ini` 与 exe 同级，可直接编辑。想用正版账号时见下方「关于微软登录」。
 
 ## 目录结构
 
@@ -65,10 +71,16 @@ src/
   zip.h/.cpp       自研 DEFLATE（inflate）与 ZIP 读取，用于解压 natives
   json.h/.cpp      极简 JSON 解析器
   util.h/.cpp      字符串/路径/文件/配置/日志/任务进度/MD5（离线 UUID，Zelle 实现）
-tools/             开发期自测程序（截图、认证、ZIP、安装、启动参数打印）
+docs/
+  BUILD.md         编译教程（三种编译方式、参数说明、常见报错排查）
+tools/             开发期自测程序（截图、模拟点击、ZIP、安装、启动参数打印）
 ```
 
 ## 关于微软登录
+
+当前**默认走离线登录**，微软正版登录的代码已经完整实现，但 UI 入口暂时置灰（显示「微软登录 · 审核中」），
+因为对应的 Azure 应用还在申请权限。等权限下来，把 `src/app.cpp` 里那个按钮的 `enabled` 改回 `true`、
+重新接上 `LoginAsync()` 即可。
 
 - 默认客户端 ID 为 `6d4cb8ab-d702-46bb-afda-a5aa1dc62817`，可在 `src/auth.cpp` 的 `kDefaultClientId` 修改
 - 使用的是**公共客户端 + 设备码流程**，**不需要客户端密码（client secret）**

@@ -9,13 +9,15 @@ add_executable(PsMC
     src/json.cpp
     src/zip.cpp
     src/net.cpp
+    src/auth.cpp
     src/mc.cpp
     src/modrinth.cpp
     src/ui.cpp
     src/app.cpp
 )
 
-target_compile_definitions(PsMC PRIVATE UNICODE _UNICODE NOMINMAX _CRT_SECURE_NO_WARNINGS WIN32_LEAN_AND_MEAN)
+target_compile_definitions(PsMC PRIVATE UNICODE _UNICODE NOMINMAX _CRT_SECURE_NO_WARNINGS
+    _WIN32_WINNT=0x0A00)
 target_link_libraries(PsMC PRIVATE
     user32 gdi32 shell32 shlwapi ole32 oleaut32 uuid
     d2d1 d3d11 dxgi dwrite winhttp windowscodecs dwmapi comdlg32)
