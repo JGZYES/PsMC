@@ -1,0 +1,26 @@
+# 构建产物
+build/
+build_cmake/
+out/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.lib
+*.exp
+
+# 运行数据
+.minecraft/
+config.ini
+testgame/
+testmods/
+testzip/
+install_log.txt
+install_progress.txt
+cmd.txt
+speed.bin
+
+# 截图与临时文件
+*.bmp
+shot*.png
+*.log
